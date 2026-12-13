@@ -14,6 +14,7 @@ class ClipManager {
   constructor() {
     this.clipsStoreFile = path.resolve(__dirname, '..', '..', 'data', 'clips_store.json');
     this.clips = [];
+    this.batches = new Map();
     this.load();
   }
 
@@ -138,18 +139,24 @@ class ClipManager {
     captionFont,
     captionStyle,
     captionPosition,
-    captionSize
+    captionSize,
+    onSpawn
   }) {
     if (!sourceVideoPath || !fs.existsSync(sourceVideoPath)) {
       throw new Error('Source video file does not exist.');
     }
 
     const startSec = timeToSeconds(startTime || 0);
-    const endSec = timeToSeconds(endTime || 0);
+    const hasEndTime = endTime !== undefined && endTime !== null && String(endTime).trim() !== '';
+    const endSec = hasEndTime ? timeToSeconds(endTime) : 0;
+    if (hasEndTime && endSec <= startSec) {
+      throw new Error(`End time (${endTime}) must be greater than start time (${startTime || 0}).`);
+    }
     const clipDuration = endSec > startSec ? (endSec - startSec) : null;
 
     const clipId = 'clip_' + crypto.randomUUID().slice(0, 8);
-    const cleanTitle = (title || 'short_clip').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const trimmedTitle = (title || '').trim() || 'short_clip';
+    const cleanTitle = trimmedTitle.replace(/[^a-zA-Z0-9_-]/g, '_');
     const outputFilename = `${cleanTitle}_${clipId}.mp4`;
     const outputPath = path.join(CLIPS_DIR, outputFilename);
 
@@ -243,6 +250,9 @@ class ClipManager {
     return new Promise((resolve, reject) => {
       let stderrOutput = '';
       const proc = spawn(ffmpegPath, args, { windowsHide: true });
+      if (typeof onSpawn === 'function') {
+        try { onSpawn(proc); } catch (_) {}
+      }
 
       proc.stderr.on('data', chunk => {
         stderrOutput += chunk.toString();
@@ -261,7 +271,7 @@ class ClipManager {
             fileName: outputFilename,
             filePath: outputPath,
             fileSizeBytes: stats.size,
-            durationSeconds: clipDuration || Math.round(endSec - startSec),
+            durationSeconds: clipDuration ? Math.round(clipDuration) : 0,
             layout: selectedLayout,
             captionText: rawCaption || null,
             captionFont: captionFont || 'segoe',
@@ -287,6 +297,194 @@ class ClipManager {
         reject(err);
       });
     });
+  }
+
+  startBatchClips({ sourceVideoPath, clips, defaults = {} }) {
+    if (!sourceVideoPath || !fs.existsSync(sourceVideoPath)) {
+      throw new Error('Source video file does not exist.');
+    }
+    if (!Array.isArray(clips) || clips.length === 0) {
+      throw new Error('At least one clip segment is required for batch generation.');
+    }
+
+    const batchId = 'batch_' + crypto.randomUUID().slice(0, 8);
+    const items = clips.map((item, idx) => ({
+      index: idx,
+      title: String(item.title || `clip_${idx + 1}`).trim() || `clip_${idx + 1}`,
+      startTime: item.startTime !== undefined && item.startTime !== null ? String(item.startTime) : '0',
+      endTime: item.endTime !== undefined && item.endTime !== null ? String(item.endTime) : '',
+      layout: item.layout || defaults.layout || 'vertical_blur',
+      captionText: item.captionText !== undefined ? item.captionText : (defaults.captionText || null),
+      captionFont: item.captionFont || defaults.captionFont || 'segoe',
+      captionStyle: item.captionStyle || defaults.captionStyle || 'kick_green',
+      captionPosition: item.captionPosition || defaults.captionPosition || 'top_hook',
+      captionSize: item.captionSize || defaults.captionSize || 'medium',
+      status: 'pending',
+      clipId: null,
+      clip: null,
+      error: null
+    }));
+
+    const batch = {
+      id: batchId,
+      sourceVideoPath,
+      status: 'processing',
+      total: items.length,
+      completed: 0,
+      failed: 0,
+      currentIndex: 0,
+      cancelled: false,
+      currentProc: null,
+      items,
+      createdAt: new Date().toISOString(),
+      finishedAt: null
+    };
+
+    this.batches.set(batchId, batch);
+    this._pruneOldBatches();
+
+    // Run sequentially in background so CPU/FFmpeg isn't overloaded
+    setImmediate(() => {
+      this._processBatch(batchId).catch(err => {
+        const b = this.batches.get(batchId);
+        if (b && b.status === 'processing') {
+          b.status = 'failed';
+          b.finishedAt = new Date().toISOString();
+        }
+        console.error(`[CLIP BATCH ${batchId}] Fatal error:`, err.message);
+      });
+    });
+
+    return this._serializeBatch(batch);
+  }
+
+  async _processBatch(batchId) {
+    const batch = this.batches.get(batchId);
+    if (!batch) return;
+
+    for (let i = 0; i < batch.items.length; i++) {
+      if (batch.cancelled) {
+        for (let j = i; j < batch.items.length; j++) {
+          if (batch.items[j].status === 'pending') {
+            batch.items[j].status = 'cancelled';
+          }
+        }
+        break;
+      }
+
+      const item = batch.items[i];
+      batch.currentIndex = i;
+      item.status = 'processing';
+
+      try {
+        const clip = await this.createClip({
+          sourceVideoPath: batch.sourceVideoPath,
+          startTime: item.startTime,
+          endTime: item.endTime,
+          layout: item.layout,
+          title: item.title,
+          captionText: item.captionText,
+          captionFont: item.captionFont,
+          captionStyle: item.captionStyle,
+          captionPosition: item.captionPosition,
+          captionSize: item.captionSize,
+          onSpawn: (proc) => {
+            batch.currentProc = proc;
+          }
+        });
+        batch.currentProc = null;
+        item.status = 'done';
+        item.clipId = clip.id;
+        item.clip = clip;
+        batch.completed++;
+      } catch (err) {
+        batch.currentProc = null;
+        if (batch.cancelled) {
+          item.status = 'cancelled';
+        } else {
+          item.status = 'error';
+          item.error = err.message;
+          batch.failed++;
+        }
+      }
+    }
+
+    if (batch.cancelled) {
+      batch.status = 'cancelled';
+    } else if (batch.failed > 0 && batch.completed === 0) {
+      batch.status = 'failed';
+    } else if (batch.failed > 0) {
+      batch.status = 'completed_with_errors';
+    } else {
+      batch.status = 'completed';
+    }
+    batch.finishedAt = new Date().toISOString();
+  }
+
+  cancelBatch(batchId) {
+    const batch = this.batches.get(batchId);
+    if (!batch) return null;
+    batch.cancelled = true;
+    if (batch.currentProc && !batch.currentProc.killed) {
+      try { batch.currentProc.kill('SIGTERM'); } catch (_) {}
+    }
+    for (const item of batch.items) {
+      if (item.status === 'pending') item.status = 'cancelled';
+    }
+    if (batch.status === 'processing') {
+      batch.status = 'cancelled';
+      batch.finishedAt = new Date().toISOString();
+    }
+    return this._serializeBatch(batch);
+  }
+
+  getBatch(batchId) {
+    const batch = this.batches.get(batchId);
+    return batch ? this._serializeBatch(batch) : null;
+  }
+
+  getBatches() {
+    const list = [];
+    for (const batch of this.batches.values()) {
+      list.push(this._serializeBatch(batch));
+    }
+    return list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  _serializeBatch(batch) {
+    return {
+      id: batch.id,
+      status: batch.status,
+      total: batch.total,
+      completed: batch.completed,
+      failed: batch.failed,
+      currentIndex: batch.currentIndex,
+      cancelled: batch.cancelled,
+      createdAt: batch.createdAt,
+      finishedAt: batch.finishedAt,
+      items: batch.items.map(it => ({
+        index: it.index,
+        title: it.title,
+        startTime: it.startTime,
+        endTime: it.endTime,
+        layout: it.layout,
+        captionText: it.captionText,
+        status: it.status,
+        clipId: it.clipId,
+        error: it.error
+      }))
+    };
+  }
+
+  _pruneOldBatches() {
+    if (this.batches.size <= 20) return;
+    const entries = Array.from(this.batches.entries());
+    for (const [id, b] of entries) {
+      if (this.batches.size <= 20) break;
+      if (b.status !== 'processing') {
+        this.batches.delete(id);
+      }
+    }
   }
 
   timeToSeconds(timeStr) {

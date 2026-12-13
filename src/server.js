@@ -438,6 +438,70 @@ app.post('/api/clips/create', rateLimit({ windowMs: 60000, max: 15 }), async (re
   }
 });
 
+app.post('/api/clips/batch', rateLimit({ windowMs: 60000, max: 10 }), (req, res) => {
+  try {
+    const {
+      sourceVideoPath,
+      sourceFileName,
+      clips,
+      defaults
+    } = req.body;
+
+    const candidate = sourceFileName || sourceVideoPath;
+    if (!candidate) {
+      return res.status(400).json({ success: false, error: 'Source video file or file name is required.' });
+    }
+
+    const fileCheck = validateLocalVideoFile(candidate);
+    if (!fileCheck.valid) {
+      return res.status(400).json({ success: false, error: fileCheck.error });
+    }
+
+    if (!Array.isArray(clips) || clips.length === 0) {
+      return res.status(400).json({ success: false, error: 'At least one clip segment is required.' });
+    }
+
+    if (clips.length > 50) {
+      return res.status(400).json({ success: false, error: 'Maximum 50 clips per batch.' });
+    }
+
+    const batch = clipManager.startBatchClips({
+      sourceVideoPath: fileCheck.sanitizedUrl,
+      clips,
+      defaults: defaults && typeof defaults === 'object' ? defaults : {}
+    });
+
+    return res.json({ success: true, batch });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/clips/batches', (req, res) => {
+  try {
+    const batches = clipManager.getBatches();
+    return res.json({ success: true, batches });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/clips/batch/:batchId', (req, res) => {
+  const batch = clipManager.getBatch(req.params.batchId);
+  if (!batch) {
+    return res.status(404).json({ success: false, error: 'Batch job not found.' });
+  }
+  return res.json({ success: true, batch });
+});
+
+app.post('/api/clips/batch/:batchId/cancel', (req, res) => {
+  const batch = clipManager.cancelBatch(req.params.batchId);
+  if (!batch) {
+    return res.status(404).json({ success: false, error: 'Batch job not found.' });
+  }
+  return res.json({ success: true, batch });
+});
+
 app.get('/api/clips', (req, res) => {
   try {
     const clips = clipManager.getClips();

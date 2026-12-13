@@ -1057,13 +1057,214 @@
   const clipCaptionPosition = document.getElementById('clipCaptionPosition');
   const clipCaptionSize = document.getElementById('clipCaptionSize');
   const createClipBtn = document.getElementById('createClipBtn');
+  const addClipToQueueBtn = document.getElementById('addClipToQueueBtn');
   const clipGenSpinner = document.getElementById('clipGenSpinner');
   const refreshClipsBtn = document.getElementById('refreshClipsBtn');
   const clipsGalleryGrid = document.getElementById('clipsGalleryGrid');
 
+  const clipBatchCountBadge = document.getElementById('clipBatchCountBadge');
+  const clipAutoSplitInterval = document.getElementById('clipAutoSplitInterval');
+  const autoSplitClipsBtn = document.getElementById('autoSplitClipsBtn');
+  const clearClipBatchBtn = document.getElementById('clearClipBatchBtn');
+  const clipBatchList = document.getElementById('clipBatchList');
+  const clipBatchProgressBox = document.getElementById('clipBatchProgressBox');
+  const clipBatchProgressText = document.getElementById('clipBatchProgressText');
+  const clipBatchProgressBar = document.getElementById('clipBatchProgressBar');
+  const cancelBatchClipsBtn = document.getElementById('cancelBatchClipsBtn');
+  const generateBatchClipsBtn = document.getElementById('generateBatchClipsBtn');
+
+  let clipBatchQueue = [];
+  let activeBatchId = null;
+  let batchPollTimer = null;
+  let lastBatchCompletedCount = 0;
+
+  function parseTimeToSec(val) {
+    if (typeof val === 'number') return Math.max(0, val);
+    const str = String(val || '').trim();
+    if (!str) return 0;
+    if (!str.includes(':')) {
+      const n = parseFloat(str);
+      return isNaN(n) || n < 0 ? 0 : n;
+    }
+    const parts = str.split(':').map(p => parseFloat(p));
+    if (parts.some(isNaN)) return 0;
+    if (parts.length === 3) return Math.max(0, parts[0] * 3600 + parts[1] * 60 + parts[2]);
+    if (parts.length === 2) return Math.max(0, parts[0] * 60 + parts[1]);
+    return 0;
+  }
+
+  function enableClipSourceActions() {
+    if (createClipBtn) createClipBtn.disabled = false;
+    if (addClipToQueueBtn) addClipToQueueBtn.disabled = false;
+    if (autoSplitClipsBtn) autoSplitClipsBtn.disabled = false;
+    updateBatchControlsState();
+  }
+
+  function updateBatchControlsState() {
+    const count = clipBatchQueue.length;
+    const isRunning = Boolean(activeBatchId);
+    if (clipBatchCountBadge) {
+      clipBatchCountBadge.textContent = `${count} ${count === 1 ? 'clip' : 'clips'}`;
+    }
+    if (clearClipBatchBtn) {
+      clearClipBatchBtn.disabled = count === 0 || isRunning;
+    }
+    if (generateBatchClipsBtn) {
+      generateBatchClipsBtn.disabled = !selectedVideoData || count === 0 || isRunning;
+      generateBatchClipsBtn.textContent = isRunning
+        ? `⏳ Generating Batch (${count} clips)...`
+        : `🚀 Generate All Queued Clips (${count})`;
+    }
+    if (autoSplitClipsBtn) {
+      autoSplitClipsBtn.disabled = !selectedVideoData || isRunning;
+    }
+  }
+
+  function renderClipBatchQueue() {
+    if (!clipBatchList) return;
+    if (clipBatchQueue.length === 0) {
+      clipBatchList.innerHTML = '<p class="text-muted" style="text-align: center; padding: 18px; margin: 0;">No clips queued yet. Set Start/End times above and click <strong>➕ Add to Batch Queue</strong>, or click <strong>⚡ Auto-Split Video</strong> to generate multiple clips from one video.</p>';
+      updateBatchControlsState();
+      return;
+    }
+
+    const isRunning = Boolean(activeBatchId);
+    clipBatchList.innerHTML = '';
+
+    clipBatchQueue.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'clip-batch-row';
+
+      const num = document.createElement('div');
+      num.className = 'clip-batch-row-num';
+      num.textContent = `#${idx + 1}`;
+      row.appendChild(num);
+
+      // Start time + pin from scrubber
+      const startWrap = document.createElement('div');
+      startWrap.className = 'clip-batch-time-wrap';
+      const startInput = document.createElement('input');
+      startInput.type = 'text';
+      startInput.placeholder = 'Start';
+      startInput.title = 'Start time (sec or HH:MM:SS)';
+      startInput.value = item.startTime;
+      startInput.disabled = isRunning;
+      startInput.addEventListener('input', () => { item.startTime = startInput.value; });
+      const startPinBtn = document.createElement('button');
+      startPinBtn.type = 'button';
+      startPinBtn.className = 'btn btn-secondary-xs clip-batch-pin-btn';
+      startPinBtn.textContent = '📍S';
+      startPinBtn.title = 'Set start time from current video player position';
+      startPinBtn.disabled = isRunning;
+      startPinBtn.addEventListener('click', () => {
+        if (!clipSourcePlayer) return;
+        const sec = String(Math.floor(clipSourcePlayer.currentTime));
+        item.startTime = sec;
+        startInput.value = sec;
+      });
+      startWrap.appendChild(startInput);
+      startWrap.appendChild(startPinBtn);
+      row.appendChild(startWrap);
+
+      // End time + pin from scrubber
+      const endWrap = document.createElement('div');
+      endWrap.className = 'clip-batch-time-wrap';
+      const endInput = document.createElement('input');
+      endInput.type = 'text';
+      endInput.placeholder = 'End';
+      endInput.title = 'End time (sec or HH:MM:SS)';
+      endInput.value = item.endTime;
+      endInput.disabled = isRunning;
+      endInput.addEventListener('input', () => { item.endTime = endInput.value; });
+      const endPinBtn = document.createElement('button');
+      endPinBtn.type = 'button';
+      endPinBtn.className = 'btn btn-secondary-xs clip-batch-pin-btn';
+      endPinBtn.textContent = '📍E';
+      endPinBtn.title = 'Set end time from current video player position';
+      endPinBtn.disabled = isRunning;
+      endPinBtn.addEventListener('click', () => {
+        if (!clipSourcePlayer) return;
+        const sec = String(Math.ceil(clipSourcePlayer.currentTime));
+        item.endTime = sec;
+        endInput.value = sec;
+      });
+      endWrap.appendChild(endInput);
+      endWrap.appendChild(endPinBtn);
+      row.appendChild(endWrap);
+
+      // Title
+      const titleInput = document.createElement('input');
+      titleInput.type = 'text';
+      titleInput.placeholder = 'Clip title';
+      titleInput.value = item.title;
+      titleInput.disabled = isRunning;
+      titleInput.addEventListener('input', () => { item.title = titleInput.value; });
+      row.appendChild(titleInput);
+
+      // Hook Caption
+      const capInput = document.createElement('input');
+      capInput.type = 'text';
+      capInput.placeholder = 'Hook caption (optional)';
+      capInput.value = item.captionText || '';
+      capInput.disabled = isRunning;
+      capInput.addEventListener('input', () => { item.captionText = capInput.value; });
+      row.appendChild(capInput);
+
+      // Status badge
+      const statusBadge = document.createElement('span');
+      const st = item.status || 'pending';
+      statusBadge.className = `clip-batch-status status-${st}`;
+      const statusLabels = {
+        pending: 'Pending',
+        processing: 'Rendering...',
+        done: 'Done ✓',
+        error: 'Failed',
+        cancelled: 'Cancelled'
+      };
+      statusBadge.textContent = statusLabels[st] || st;
+      if (item.error) statusBadge.title = item.error;
+      row.appendChild(statusBadge);
+
+      // Remove button
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn btn-danger-sm';
+      rmBtn.style.padding = '5px 8px';
+      rmBtn.textContent = '✕';
+      rmBtn.title = 'Remove clip from batch';
+      rmBtn.disabled = isRunning;
+      rmBtn.addEventListener('click', () => {
+        clipBatchQueue.splice(idx, 1);
+        renderClipBatchQueue();
+      });
+      row.appendChild(rmBtn);
+
+      clipBatchList.appendChild(row);
+    });
+
+    updateBatchControlsState();
+  }
+
   function initClipperTab() {
     loadClipsList();
     populateDownloadedVideoSelect();
+    checkActiveClipBatch();
+  }
+
+  async function checkActiveClipBatch() {
+    try {
+      const res = await fetch('/api/clips/batches');
+      const data = await res.json();
+      const batches = data.batches || [];
+      const running = batches.find(b => b.status === 'processing');
+      if (running) {
+        activeBatchId = running.id;
+        lastBatchCompletedCount = running.completed || 0;
+        clipBatchQueue = (running.items || []).map(it => ({ ...it }));
+        renderClipBatchQueue();
+        startBatchPolling(running.id);
+      }
+    } catch (_) {}
   }
 
   if (clipSourceUploadBtn && clipSourceDownloadedBtn) {
@@ -1114,7 +1315,7 @@
       selectedVideoDuration.textContent = 'Probing...';
       selectedVideoRes.textContent = 'Loading...';
       selectedVideoMetaBox.style.display = 'block';
-      createClipBtn.disabled = false;
+      enableClipSourceActions();
     });
   }
 
@@ -1186,7 +1387,7 @@
 
             clipStartTime.value = '0';
             clipEndTime.value = String(Math.min(30, res.file.durationSeconds || 30));
-            createClipBtn.disabled = false;
+            enableClipSourceActions();
           } else {
             alert('Upload error: ' + (res.error || 'Unknown error'));
           }
@@ -1222,6 +1423,9 @@
 
     clipSourcePlayer.addEventListener('loadedmetadata', () => {
       const dur = Math.round(clipSourcePlayer.duration || 0);
+      if (selectedVideoData && !selectedVideoData.durationSeconds && dur > 0) {
+        selectedVideoData.durationSeconds = dur;
+      }
       if (selectedVideoDuration && selectedVideoDuration.textContent === 'Probing...') {
         selectedVideoDuration.textContent = `${dur}s`;
       }
@@ -1229,6 +1433,7 @@
         selectedVideoRes.textContent = `${clipSourcePlayer.videoWidth}x${clipSourcePlayer.videoHeight}`;
       }
       clipEndTime.value = String(Math.min(30, dur || 30));
+      updateBatchControlsState();
     });
   }
 
@@ -1244,7 +1449,257 @@
     });
   }
 
-  // Create clip action
+  // Add current range to Multi-Clip Batch Queue
+  if (addClipToQueueBtn) {
+    addClipToQueueBtn.addEventListener('click', () => {
+      if (!selectedVideoData) {
+        alert('Please select or upload a video first.');
+        return;
+      }
+      if (activeBatchId) {
+        alert('A batch is currently running. Please wait or cancel it before editing the queue.');
+        return;
+      }
+      if (clipBatchQueue.length >= 50) {
+        alert('Maximum 50 clips allowed per batch.');
+        return;
+      }
+
+      const startRaw = clipStartTime.value.trim() || '0';
+      const endRaw = clipEndTime.value.trim();
+      const startSec = parseTimeToSec(startRaw);
+      const endSec = endRaw ? parseTimeToSec(endRaw) : 0;
+
+      if (endRaw && endSec <= startSec) {
+        alert(`End time (${endRaw}) must be greater than start time (${startRaw}).`);
+        return;
+      }
+
+      const nextIndex = clipBatchQueue.length + 1;
+      const baseTitle = clipTitle.value.trim();
+      const itemTitle = baseTitle ? `${baseTitle}_${nextIndex}` : `clip_${nextIndex}`;
+
+      clipBatchQueue.push({
+        startTime: startRaw,
+        endTime: endRaw,
+        title: itemTitle,
+        captionText: clipCaptionText ? clipCaptionText.value.trim() : '',
+        status: 'pending',
+        error: null
+      });
+
+      renderClipBatchQueue();
+
+      // Advance start/end inputs cleanly so user can queue next clip immediately
+      if (endRaw && endSec > startSec) {
+        const totalDur = selectedVideoData.durationSeconds || Math.floor(clipSourcePlayer ? (clipSourcePlayer.duration || 0) : 0);
+        clipStartTime.value = String(Math.round(endSec));
+        const nextEnd = totalDur > 0 ? Math.min(totalDur, Math.round(endSec + 30)) : Math.round(endSec + 30);
+        if (nextEnd > endSec) {
+          clipEndTime.value = String(nextEnd);
+        }
+      }
+    });
+  }
+
+  // Auto-Split video into equal segments
+  if (autoSplitClipsBtn) {
+    autoSplitClipsBtn.addEventListener('click', () => {
+      if (!selectedVideoData) {
+        alert('Please select or upload a video first.');
+        return;
+      }
+      if (activeBatchId) {
+        alert('A batch is currently running.');
+        return;
+      }
+
+      const duration = selectedVideoData.durationSeconds || Math.floor(clipSourcePlayer ? (clipSourcePlayer.duration || 0) : 0);
+      if (!duration || duration <= 0) {
+        alert('Video duration is still loading or unknown. Please wait for the video monitor to load or add clips manually.');
+        return;
+      }
+
+      const interval = parseInt(clipAutoSplitInterval ? clipAutoSplitInterval.value : '30', 10) || 30;
+      const baseName = (clipTitle.value.trim() || 'part').replace(/\s+/g, '_');
+      const sharedCaption = clipCaptionText ? clipCaptionText.value.trim() : '';
+
+      const segments = [];
+      let cursor = 0;
+      let idx = 1;
+      while (cursor < duration && segments.length < 50) {
+        const nextEnd = Math.min(duration, cursor + interval);
+        if (nextEnd - cursor < 1) break;
+        segments.push({
+          startTime: String(cursor),
+          endTime: String(nextEnd),
+          title: `${baseName}_${idx}`,
+          captionText: sharedCaption,
+          status: 'pending',
+          error: null
+        });
+        cursor = nextEnd;
+        idx++;
+      }
+
+      if (segments.length === 0) {
+        alert('Video is too short to split.');
+        return;
+      }
+
+      if (cursor < duration) {
+        alert(`Generated the first 50 clips (max batch limit) up to ${cursor}s. Increase interval if you want to cover the entire ${duration}s video.`);
+      }
+
+      clipBatchQueue = segments;
+      renderClipBatchQueue();
+    });
+  }
+
+  // Clear batch queue
+  if (clearClipBatchBtn) {
+    clearClipBatchBtn.addEventListener('click', () => {
+      if (activeBatchId) return;
+      clipBatchQueue = [];
+      if (clipBatchProgressBox) clipBatchProgressBox.style.display = 'none';
+      renderClipBatchQueue();
+    });
+  }
+
+  // Generate All Queued Clips (Batch)
+  if (generateBatchClipsBtn) {
+    generateBatchClipsBtn.addEventListener('click', async () => {
+      if (!selectedVideoData) {
+        alert('Please select or upload a video first.');
+        return;
+      }
+      if (clipBatchQueue.length === 0) {
+        alert('Add at least one clip to the batch queue first.');
+        return;
+      }
+
+      for (let i = 0; i < clipBatchQueue.length; i++) {
+        const it = clipBatchQueue[i];
+        const s = parseTimeToSec(it.startTime || '0');
+        const hasEnd = it.endTime !== undefined && String(it.endTime).trim() !== '';
+        const e = hasEnd ? parseTimeToSec(it.endTime) : 0;
+        if (hasEnd && e <= s) {
+          alert(`Clip #${i + 1} ("${it.title}") has End Time (${it.endTime}) <= Start Time (${it.startTime}). Please fix it first.`);
+          return;
+        }
+      }
+
+      try {
+        const res = await fetch('/api/clips/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sourceVideoPath: selectedVideoData.filePath || null,
+            sourceFileName: selectedVideoData.fileName || selectedVideoData.sourceFileName,
+            clips: clipBatchQueue.map(it => ({
+              startTime: it.startTime,
+              endTime: it.endTime,
+              title: it.title,
+              captionText: it.captionText
+            })),
+            defaults: {
+              layout: clipLayout ? clipLayout.value : 'vertical_blur',
+              captionFont: clipCaptionFont ? clipCaptionFont.value : 'segoe',
+              captionStyle: clipCaptionStyle ? clipCaptionStyle.value : 'kick_green',
+              captionPosition: clipCaptionPosition ? clipCaptionPosition.value : 'top_hook',
+              captionSize: clipCaptionSize ? clipCaptionSize.value : 'medium'
+            }
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success || !data.batch) {
+          throw new Error(data.error || 'Failed to start batch clip generation.');
+        }
+
+        activeBatchId = data.batch.id;
+        lastBatchCompletedCount = 0;
+        clipBatchQueue = (data.batch.items || []).map(it => ({ ...it }));
+        renderClipBatchQueue();
+        startBatchPolling(data.batch.id);
+      } catch (err) {
+        alert('Batch generation failed: ' + err.message);
+      }
+    });
+  }
+
+  if (cancelBatchClipsBtn) {
+    cancelBatchClipsBtn.addEventListener('click', async () => {
+      if (!activeBatchId) return;
+      cancelBatchClipsBtn.disabled = true;
+      try {
+        await fetch(`/api/clips/batch/${encodeURIComponent(activeBatchId)}/cancel`, { method: 'POST' });
+        await pollClipBatch(activeBatchId);
+      } catch (_) {}
+      cancelBatchClipsBtn.disabled = false;
+    });
+  }
+
+  function startBatchPolling(batchId) {
+    if (batchPollTimer) clearInterval(batchPollTimer);
+    if (clipBatchProgressBox) clipBatchProgressBox.style.display = 'block';
+    pollClipBatch(batchId);
+    batchPollTimer = setInterval(() => pollClipBatch(batchId), 1200);
+  }
+
+  async function pollClipBatch(batchId) {
+    try {
+      const res = await fetch(`/api/clips/batch/${encodeURIComponent(batchId)}`);
+      const data = await res.json();
+      if (!data.success || !data.batch) return;
+
+      const batch = data.batch;
+      clipBatchQueue = (batch.items || []).map(it => ({ ...it }));
+
+      const doneCount = (batch.completed || 0) + (batch.failed || 0);
+      const pct = batch.total > 0 ? Math.round((doneCount / batch.total) * 100) : 0;
+
+      if (clipBatchProgressBox) clipBatchProgressBox.style.display = 'block';
+      if (clipBatchProgressBar) clipBatchProgressBar.style.width = `${pct}%`;
+
+      if (batch.completed > lastBatchCompletedCount) {
+        lastBatchCompletedCount = batch.completed;
+        loadClipsList();
+      }
+
+      const activeItem = (batch.items || []).find(it => it.status === 'processing');
+      if (clipBatchProgressText) {
+        if (batch.status === 'processing') {
+          const curLabel = activeItem ? `"${activeItem.title}" (${activeItem.startTime}s - ${activeItem.endTime || 'end'}s)` : '...';
+          clipBatchProgressText.textContent = `Rendering ${doneCount + 1} / ${batch.total}: ${curLabel}`;
+        } else if (batch.status === 'completed') {
+          clipBatchProgressText.textContent = `Batch complete! Generated ${batch.completed} of ${batch.total} clips.`;
+        } else if (batch.status === 'completed_with_errors') {
+          clipBatchProgressText.textContent = `Batch finished: ${batch.completed} succeeded, ${batch.failed} failed.`;
+        } else if (batch.status === 'cancelled') {
+          clipBatchProgressText.textContent = `Batch cancelled (${batch.completed} clips completed before cancellation).`;
+        } else {
+          clipBatchProgressText.textContent = `Batch failed (${batch.failed} errors).`;
+        }
+      }
+
+      if (batch.status !== 'processing') {
+        if (batchPollTimer) {
+          clearInterval(batchPollTimer);
+          batchPollTimer = null;
+        }
+        activeBatchId = null;
+        if (cancelBatchClipsBtn) cancelBatchClipsBtn.style.display = 'none';
+        loadClipsList();
+      } else {
+        if (cancelBatchClipsBtn) cancelBatchClipsBtn.style.display = 'inline-block';
+      }
+
+      renderClipBatchQueue();
+    } catch (_) {}
+  }
+
+  // Create clip action (single clip)
   if (createClipBtn) {
     createClipBtn.addEventListener('click', async () => {
       if (!selectedVideoData) {

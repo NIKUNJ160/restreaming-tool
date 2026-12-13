@@ -1096,3 +1096,78 @@ select:focus {
   gap: 8px;
   margin-top: auto;
 }
+
+/* MULTI-CLIP BATCH QUEUE */
+.clip-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+
+.clip-batch-row {
+  display: grid;
+  grid-template-columns: 38px 135px 135px minmax(140px, 1fr) minmax(180px, 1.3fr) 100px 36px;
+  gap: 8px;
+  align-items: center;
+  background: #0B0F17;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.clip-batch-row-num {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--kick-green);
+  text-align: center;
+}
+
+.clip-batch-time-wrap {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.clip-batch-time-wrap input {
+  padding: 6px 8px;
+  font-size: 0.8rem;
+  font-family: var(--font-mono);
+}
+
+.clip-batch-pin-btn {
+  padding: 5px 7px !important;
+  font-size: 0.72rem !important;
+  flex-shrink: 0;
+}
+
+.clip-batch-row input {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 0.82rem;
+}
+
+.clip-batch-status {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+  padding: 4px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.clip-batch-status.status-pending { background: rgba(148, 163, 184, 0.12); color: #94A3B8; }
+.clip-batch-status.status-processing { background: rgba(83, 252, 24, 0.15); color: #53FC18; border: 1px solid rgba(83, 252, 24, 0.4); }
+.clip-batch-status.status-done { background: rgba(34, 197, 94, 0.2); color: #4ADE80; }
+.clip-batch-status.status-error { background: rgba(239, 68, 68, 0.2); color: #F87171; }
+.clip-batch-status.status-cancelled { background: rgba(245, 158, 11, 0.18); color: #FBBF24; }
+
+@media (max-width: 980px) {
+  .clip-batch-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}

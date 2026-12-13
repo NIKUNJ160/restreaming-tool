@@ -674,9 +674,14 @@
                 </div>
               </div>
 
-              <button type="button" id="createClipBtn" class="btn btn-kick-primary margin-top-10" style="width: 100%;" disabled>
-                <span class="btn-icon">✂️</span> Generate Clip
-              </button>
+              <div style="display: flex; gap: 10px;" class="margin-top-10">
+                <button type="button" id="createClipBtn" class="btn btn-kick-primary" style="flex: 1;" disabled>
+                  <span class="btn-icon">✂️</span> Generate Single Clip
+                </button>
+                <button type="button" id="addClipToQueueBtn" class="btn btn-secondary-sm" style="flex: 1; padding: 10px 14px; font-weight: 700;" disabled>
+                  ➕ Add to Batch Queue
+                </button>
+              </div>
               <div id="clipGenSpinner" style="display: none; text-align: center; margin-top: 10px; color: #53fc18; font-size: 13px;">
                 Processing video with FFmpeg OpenShorts filter... Please wait.
               </div>
@@ -696,6 +701,47 @@
                 <button type="button" id="setEndFromCurrentBtn" class="btn btn-secondary-sm" title="Set end time to current player timestamp">Set End to Current</button>
               </div>
             </div>
+          </div>
+
+          <!-- MULTI-CLIP BATCH QUEUE -->
+          <div class="panel margin-bottom-20" id="clipBatchPanel">
+            <div class="panel-header" style="flex-wrap: wrap; gap: 10px;">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <h2>2. MULTIPLE CLIPS QUEUE (BATCH)</h2>
+                <span class="tag-badge" id="clipBatchCountBadge">0 clips</span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <label for="clipAutoSplitInterval" style="font-size: 12px; color: #aaa; margin: 0;">Auto-Split Every:</label>
+                <select id="clipAutoSplitInterval" style="width: auto; padding: 5px 10px; font-size: 12px;">
+                  <option value="15">15 sec</option>
+                  <option value="30" selected>30 sec</option>
+                  <option value="45">45 sec</option>
+                  <option value="60">60 sec</option>
+                </select>
+                <button type="button" id="autoSplitClipsBtn" class="btn btn-secondary-sm" disabled title="Automatically slice the selected video into equal-length clips">⚡ Auto-Split Video</button>
+                <button type="button" id="clearClipBatchBtn" class="btn btn-danger-sm" disabled>Clear Queue</button>
+              </div>
+            </div>
+
+            <div id="clipBatchList" class="clip-batch-list">
+              <p class="text-muted" style="text-align: center; padding: 18px; margin: 0;">
+                No clips queued yet. Set Start/End times above and click <strong>➕ Add to Batch Queue</strong>, or click <strong>⚡ Auto-Split Video</strong> to generate multiple clips from one video.
+              </p>
+            </div>
+
+            <div id="clipBatchProgressBox" style="display: none; margin-top: 14px; padding: 12px; background: rgba(83, 252, 24, 0.06); border: 1px solid rgba(83, 252, 24, 0.25); border-radius: 6px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span id="clipBatchProgressText" style="font-size: 13px; color: #53fc18; font-weight: 600;">Preparing batch...</span>
+                <button type="button" id="cancelBatchClipsBtn" class="btn btn-danger-sm">Cancel Batch</button>
+              </div>
+              <div class="tel-bar-container" style="margin: 0;">
+                <div id="clipBatchProgressBar" class="tel-bar" style="width: 0%; background: #53fc18;"></div>
+              </div>
+            </div>
+
+            <button type="button" id="generateBatchClipsBtn" class="btn btn-kick-primary margin-top-10" style="width: 100%;" disabled>
+              🚀 Generate All Queued Clips (0)
+            </button>
           </div>
 
           <!-- CLIPS GALLERY -->
